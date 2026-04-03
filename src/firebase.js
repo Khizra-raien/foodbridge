@@ -3,12 +3,12 @@ import { getFirestore } from "firebase/firestore";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
 
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: "AIzaSyDxd7a5ExKkuktO1xxRp_9cYEaJaWaE0a4",
+  authDomain: "foodbridge-25d82.firebaseapp.com",
+  projectId: "foodbridge-25d82",
+  storageBucket: "foodbridge-25d82.firebasestorage.app",
+  messagingSenderId: "1005300825970",
+  appId: "1:1005300825970:web:5355472d404f1ef7a867eb",
 };
 
 const app = initializeApp(firebaseConfig);
