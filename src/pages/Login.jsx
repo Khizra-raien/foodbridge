@@ -110,9 +110,7 @@ export default function Login() {
     setOtp(generatedOtp);
     setOtpSent(true);
     setError("");
-    alert(
-      `📱 OTP sent to ${phone}!\n\n(Demo OTP: ${generatedOtp})\n\nIn production, this would be sent via SMS.`
-    );
+   alert(`Demo OTP: ${otp}`);
   };
 
   // ===== VERIFY OTP =====
