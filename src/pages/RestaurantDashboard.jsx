@@ -32,12 +32,14 @@ const NAGPUR_CENTER = [21.1458, 79.0882];
 export default function RestaurantDashboard() {
   const navigate = useNavigate();
   const [form, setForm] = useState({
-    restaurantName: "",
-    foodItem: "",
-    quantity: "",
-    pickupTime: "",
-    location: NAGPUR_LOCATIONS[0].label,
-  });
+  restaurantName: "",
+  foodItem: "",
+  quantity: "",
+  pickupHour: "",
+  pickupMinute: "",
+  pickupAmPm: "",
+  location: "",  // ← now empty for manual input
+});
   const [listings, setListings] = useState([]);
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -55,35 +57,53 @@ export default function RestaurantDashboard() {
     setForm({ ...form, [e.target.name]: e.target.value });
   };
 
-  const handleSubmit = async () => {
-    if (!form.restaurantName || !form.foodItem || !form.quantity || !form.pickupTime) {
-      alert("⚠️ Please fill all fields!");
-      return;
-    }
-    const selectedLocation = NAGPUR_LOCATIONS.find((l) => l.label === form.location);
-    setLoading(true);
-    try {
-      await addDoc(collection(db, "foodListings"), {
-        ...form,
-        status: "available",
-        coordinates: selectedLocation?.coords || NAGPUR_CENTER,
-        postedAt: Timestamp.now(),
-      });
-      setSubmitted(true);
-      setTimeout(() => setSubmitted(false), 3000);
-      setForm({
-        restaurantName: "",
-        foodItem: "",
-        quantity: "",
-        pickupTime: "",
-        location: NAGPUR_LOCATIONS[0].label,
-      });
-      fetchListings();
-    } catch (err) {
-      alert("❌ Error! Check Firebase config.");
-    }
-    setLoading(false);
-  };
+ const handleSubmit = async () => {
+  if (
+    !form.restaurantName ||
+    !form.foodItem ||
+    !form.quantity ||
+    !form.pickupHour ||
+    !form.pickupMinute ||
+    !form.pickupAmPm ||
+    !form.location
+  ) {
+    alert("⚠️ Please fill all fields!");
+    return;
+  }
+
+  // Combine time into readable format e.g. "08:30 PM"
+  const pickupTime = `${form.pickupHour}:${form.pickupMinute} ${form.pickupAmPm}`;
+
+  setLoading(true);
+  try {
+    await addDoc(collection(db, "foodListings"), {
+      restaurantName: form.restaurantName,
+      foodItem: form.foodItem,
+      quantity: form.quantity,
+      pickupTime: pickupTime,  // ← saves as "08:30 PM"
+      location: form.location,
+      status: "available",
+      coordinates: NAGPUR_CENTER, // default coords
+      postedAt: Timestamp.now(),
+    });
+
+    setSubmitted(true);
+    setTimeout(() => setSubmitted(false), 3000);
+    setForm({
+      restaurantName: "",
+      foodItem: "",
+      quantity: "",
+      pickupHour: "",
+      pickupMinute: "",
+      pickupAmPm: "",
+      location: "",
+    });
+    fetchListings();
+  } catch (err) {
+    alert("❌ Error! Check Firebase config.");
+  }
+  setLoading(false);
+};
 
   return (
     <div className="restaurant-page">
@@ -149,30 +169,60 @@ export default function RestaurantDashboard() {
             />
           </div>
 
-          <div className="form-group">
-            <label>⏰ Pickup Time</label>
-            <input
-              type="time"
-              name="pickupTime"
-              value={form.pickupTime}
-              onChange={handleChange}
-            />
-          </div>
+          {/* Pickup Time - AM/PM format */}
+<div className="form-group">
+  <label>⏰ Pickup Time</label>
+  <div className="time-row">
+    <select
+      name="pickupHour"
+      value={form.pickupHour || ""}
+      onChange={handleChange}
+    >
+      <option value="">Hour</option>
+      {[...Array(12)].map((_, i) => (
+        <option key={i+1} value={String(i+1).padStart(2,"0")}>
+          {String(i+1).padStart(2,"0")}
+        </option>
+      ))}
+    </select>
 
-          <div className="form-group">
-            <label>📍 Location</label>
-            <select
-              name="location"
-              value={form.location}
-              onChange={handleChange}
-            >
-              {NAGPUR_LOCATIONS.map((loc) => (
-                <option key={loc.label} value={loc.label}>
-                  {loc.label}
-                </option>
-              ))}
-            </select>
-          </div>
+    <select
+      name="pickupMinute"
+      value={form.pickupMinute || ""}
+      onChange={handleChange}
+    >
+      <option value="">Min</option>
+      {["00","15","30","45"].map((m) => (
+        <option key={m} value={m}>{m}</option>
+      ))}
+    </select>
+
+    <select
+      name="pickupAmPm"
+      value={form.pickupAmPm || ""}
+      onChange={handleChange}
+    >
+      <option value="">AM/PM</option>
+      <option value="AM">AM</option>
+      <option value="PM">PM</option>
+    </select>
+  </div>
+</div>
+
+         {/* Location - Manual text input */}
+<div className="form-group">
+  <label>📍 Restaurant Location</label>
+  <input
+    type="text"
+    name="location"
+    value={form.location}
+    onChange={handleChange}
+    placeholder="e.g. Shop 5, MG Road, Dharampeth, Nagpur"
+  />
+  <small className="location-hint">
+    📌 Enter your full address so NGOs can find you easily
+  </small>
+</div>
 
           <button
             className="submit-btn"

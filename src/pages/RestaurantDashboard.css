@@ -348,3 +348,74 @@
   letter-spacing: 2px;
   font-family: 'Courier New', monospace;
 }
+/* ===== TIME ROW ===== */
+.time-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+}
+
+.time-row select {
+  width: 100%;
+  padding: 12px 16px;
+  border: 2px solid #e5e7eb;
+  border-radius: 12px;
+  font-size: 15px;
+  font-family: 'Poppins', sans-serif;
+  outline: none;
+  transition: all 0.2s;
+  background: #f9fafb;
+  cursor: pointer;
+  color: #374151;
+  appearance: auto;
+}
+
+.time-row select:focus {
+  border-color: #16a34a;
+  background: white;
+  box-shadow: 0 0 0 4px rgba(22,163,74,0.1);
+}
+
+/* ===== LOCATION HINT ===== */
+.location-hint {
+  display: block;
+  font-size: 12px;
+  color: #9ca3af;
+  font-weight: 500;
+  margin-top: 6px;
+}
+/* ===== LOCATION PREVIEW ===== */
+.location-preview {
+  background: linear-gradient(135deg, #f0fdf4, #dcfce7);
+  border: 2px solid #bbf7d0;
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-top: -8px;
+  margin-bottom: 16px;
+}
+
+.location-preview-text {
+  font-size: 13px;
+  color: #16a34a;
+  font-weight: 600;
+  margin: 0;
+}
+
+/* ===== GEOCODING STATUS ===== */
+.geocoding-status {
+  background: linear-gradient(135deg, #eff6ff, #dbeafe);
+  border: 2px solid #bfdbfe;
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1d4ed8;
+  text-align: center;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
