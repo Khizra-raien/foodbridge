@@ -6,7 +6,7 @@ import L from "leaflet";
 import { useNavigate } from "react-router-dom";
 import "./NGODashboard.css";
 
-// Fix broken marker icons
+// Fix default marker icons
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
@@ -20,26 +20,27 @@ L.Icon.Default.mergeOptions({
 
 const NAGPUR_CENTER = [21.1458, 79.0882];
 
-// Green marker - available food
-const greenIcon = new L.Icon({
-  iconUrl: "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png",
-  shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
-  iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41],
-});
+// ✅ SVG colored icons - always work!
+function createColoredIcon(color) {
+  const svgIcon = `
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 36" width="25" height="41">
+      <path d="M12 0C5.4 0 0 5.4 0 12c0 9 12 24 12 24s12-15 12-24C24 5.4 18.6 0 12 0z"
+        fill="${color}" stroke="white" stroke-width="1.5"/>
+      <circle cx="12" cy="12" r="5" fill="white" opacity="0.9"/>
+    </svg>
+  `;
+  return L.divIcon({
+    html: svgIcon,
+    className: "",
+    iconSize: [25, 41],
+    iconAnchor: [12, 41],
+    popupAnchor: [1, -34],
+  });
+}
 
-// Grey marker - claimed food
-const greyIcon = new L.Icon({
-  iconUrl: "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-grey.png",
-  shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
-  iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41],
-});
-
-// Blue marker - user location
-const blueIcon = new L.Icon({
-  iconUrl: "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png",
-  shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
-  iconSize: [25, 41], iconAnchor: [12, 41], popupAnchor: [1, -34], shadowSize: [41, 41],
-});
+const greenIcon = createColoredIcon("#16a34a"); // 🟢 Available
+const greyIcon  = createColoredIcon("#6b7280"); // ⚫ Claimed
+const blueIcon  = createColoredIcon("#2563eb"); // 🔵 You
 
 // Calculate distance between 2 coordinates in km
 function getDistance(lat1, lon1, lat2, lon2) {
@@ -69,7 +70,6 @@ const generateToken = () => {
 export default function NGODashboard() {
   const navigate = useNavigate();
 
-  // ===== ALL STATES =====
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all");
@@ -81,11 +81,11 @@ export default function NGODashboard() {
   const [claimedToken, setClaimedToken] = useState("");
   const [showTokenPopup, setShowTokenPopup] = useState(false);
 
-  // ===== GET USER LOCATION =====
+  // Get user location
   const getUserLocation = () => {
     setLocationLoading(true);
     if (!navigator.geolocation) {
-      setLocationError("❌ Geolocation not supported by your browser.");
+      setLocationError("❌ Geolocation not supported.");
       setLocationLoading(false);
       return;
     }
@@ -105,15 +105,26 @@ export default function NGODashboard() {
     );
   };
 
-  // ===== FETCH ALL LISTINGS =====
+  // Fetch all listings
   const fetchListings = async () => {
     setLoading(true);
     const snap = await getDocs(collection(db, "foodListings"));
-    setListings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    const data = snap.docs.map((d) => {
+      const item = { id: d.id, ...d.data() };
+      // ✅ If no coordinates assign random nearby coords
+      if (!item.coordinates || !Array.isArray(item.coordinates)) {
+        item.coordinates = [
+          21.1458 + (Math.random() - 0.5) * 0.02,
+          79.0882 + (Math.random() - 0.5) * 0.02,
+        ];
+      }
+      return item;
+    });
+    setListings(data);
     setLoading(false);
   };
 
-  // ===== HANDLE CLAIM WITH TOKEN =====
+  // Claim food with token
   const handleClaim = async (id) => {
     setClaimingId(id);
     try {
@@ -137,12 +148,12 @@ export default function NGODashboard() {
     fetchListings();
   }, []);
 
-  // ===== FILTER LISTINGS =====
+  // Filter listings
   let filteredListings = listings.filter((f) =>
     filter === "all" ? true : f.status === filter
   );
 
-  // ===== SORT BY DISTANCE =====
+  // Sort by distance
   if (sortByDistance && userLocation) {
     filteredListings = [...filteredListings].sort((a, b) => {
       const distA = a.coordinates
@@ -155,10 +166,10 @@ export default function NGODashboard() {
     });
   }
 
-  // ===== STATS =====
+  // Stats
   const availableCount = listings.filter((f) => f.status === "available").length;
-  const claimedCount = listings.filter((f) => f.status === "claimed").length;
-  const totalMeals = listings.reduce((acc, f) => acc + (parseInt(f.quantity) || 0), 0);
+  const claimedCount   = listings.filter((f) => f.status === "claimed").length;
+  const totalMeals     = listings.reduce((acc, f) => acc + (parseInt(f.quantity) || 0), 0);
 
   return (
     <div className="ngo-page">
@@ -170,11 +181,9 @@ export default function NGODashboard() {
             <div className="token-popup-icon">🎉</div>
             <h2>Food Claimed Successfully!</h2>
             <p>Show this token to the restaurant for verification</p>
-
             <div className="token-display">
               <span className="token-value">{claimedToken}</span>
             </div>
-
             <div className="token-instructions">
               <div className="token-step">
                 <span>1️⃣</span>
@@ -189,7 +198,6 @@ export default function NGODashboard() {
                 <p>Restaurant verifies and hands over food</p>
               </div>
             </div>
-
             <button
               className="token-copy-btn"
               onClick={() => {
@@ -199,7 +207,6 @@ export default function NGODashboard() {
             >
               📋 Copy Token
             </button>
-
             <button
               className="token-close-btn"
               onClick={() => setShowTokenPopup(false)}
@@ -248,9 +255,9 @@ export default function NGODashboard() {
       {/* ===== STATS ===== */}
       <div className="ngo-stats">
         {[
-          { icon: "✅", number: availableCount,    label: "Available Now",  color: "#16a34a" },
-          { icon: "🍱", number: `${totalMeals}+`,  label: "Total Meals",    color: "#2563eb" },
-          { icon: "🤝", number: claimedCount,       label: "Claimed So Far", color: "#7c3aed" },
+          { icon: "✅", number: availableCount,   label: "Available Now",  color: "#16a34a" },
+          { icon: "🍱", number: `${totalMeals}+`, label: "Total Meals",    color: "#2563eb" },
+          { icon: "🤝", number: claimedCount,      label: "Claimed So Far", color: "#7c3aed" },
         ].map((stat) => (
           <div className="ngo-stat-card" key={stat.label}>
             <div className="ngo-stat-icon">{stat.icon}</div>
@@ -284,11 +291,15 @@ export default function NGODashboard() {
               url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             />
 
-            {/* Food Markers */}
+            {/* ✅ Food Markers with SVG icons */}
             {listings.map((food) => (
               <Marker
                 key={food.id}
-                position={food.coordinates || NAGPUR_CENTER}
+                position={
+                  Array.isArray(food.coordinates)
+                    ? food.coordinates
+                    : NAGPUR_CENTER
+                }
                 icon={food.status === "available" ? greenIcon : greyIcon}
               >
                 <Popup>
@@ -297,29 +308,21 @@ export default function NGODashboard() {
                       color: food.status === "available" ? "#16a34a" : "#9ca3af",
                       fontWeight: 800, fontSize: "16px", marginBottom: "8px"
                     }}>
-                      🍽️ {food.foodItem}
+                      {food.status === "available" ? "🟢" : "⚫"} {food.foodItem}
                     </h4>
                     <p style={{ margin: "4px 0", fontSize: "13px" }}>🏠 {food.restaurantName}</p>
                     <p style={{ margin: "4px 0", fontSize: "13px" }}>📦 {food.quantity}</p>
                     <p style={{ margin: "4px 0", fontSize: "13px" }}>📍 {food.location}</p>
                     <p style={{ margin: "4px 0", fontSize: "13px" }}>⏰ {food.pickupTime}</p>
 
-                    {/* Token in popup if claimed */}
                     {food.tokenId && (
-                      <p style={{
-                        margin: "8px 0", fontSize: "13px",
-                        fontWeight: 700, color: "#7c3aed"
-                      }}>
+                      <p style={{ margin: "8px 0", fontSize: "13px", fontWeight: 700, color: "#7c3aed" }}>
                         🎫 Token: {food.tokenId}
                       </p>
                     )}
 
-                    {/* Distance in popup */}
                     {userLocation && food.coordinates && (
-                      <p style={{
-                        margin: "8px 0", fontSize: "13px",
-                        fontWeight: 700, color: "#2563eb"
-                      }}>
+                      <p style={{ margin: "8px 0", fontSize: "13px", fontWeight: 700, color: "#2563eb" }}>
                         📏 {getDistance(
                           userLocation.lat, userLocation.lng,
                           food.coordinates[0], food.coordinates[1]
@@ -331,7 +334,7 @@ export default function NGODashboard() {
                       <span style={{
                         background: food.status === "available" ? "#dcfce7" : "#f3f4f6",
                         color: food.status === "available" ? "#16a34a" : "#9ca3af",
-                        padding: "3px 10px", borderRadius: "20px",
+                        padding: "4px 12px", borderRadius: "20px",
                         fontSize: "12px", fontWeight: 700,
                       }}>
                         {food.status === "available" ? "✅ Available" : "⚫ Claimed"}
@@ -343,10 +346,11 @@ export default function NGODashboard() {
                         onClick={() => handleClaim(food.id)}
                         style={{
                           marginTop: "10px", width: "100%",
-                          background: "linear-gradient(135deg, #1d4ed8, #3b82f6)",
-                          color: "white", border: "none", padding: "8px",
+                          background: "linear-gradient(135deg, #16a34a, #22c55e)",
+                          color: "white", border: "none", padding: "10px",
                           borderRadius: "8px", fontWeight: 700,
                           cursor: "pointer", fontFamily: "Poppins, sans-serif",
+                          fontSize: "14px",
                         }}
                       >
                         🤝 Claim This Food
@@ -364,10 +368,7 @@ export default function NGODashboard() {
                 icon={blueIcon}
               >
                 <Popup>
-                  <div style={{
-                    fontFamily: "Poppins, sans-serif",
-                    fontWeight: 700, color: "#1d4ed8"
-                  }}>
+                  <div style={{ fontFamily: "Poppins, sans-serif", fontWeight: 700, color: "#1d4ed8" }}>
                     📍 You are here!
                   </div>
                 </Popup>
@@ -432,7 +433,6 @@ export default function NGODashboard() {
                     key={food.id}
                     className={`ngo-food-card ${food.status === "claimed" ? "claimed" : ""}`}
                   >
-                    {/* Card Header */}
                     <div className="ngo-card-header">
                       <div className="ngo-card-title">🍽️ {food.foodItem}</div>
                       <span style={{
@@ -464,14 +464,12 @@ export default function NGODashboard() {
                       </div>
                     )}
 
-                    {/* Token Box if claimed */}
+                    {/* Token Box */}
                     {food.status === "claimed" && food.tokenId && (
                       <div className="token-box">
                         <p className="token-label">🎫 Verification Token</p>
                         <p className="token-id">{food.tokenId}</p>
-                        <p className="token-hint">
-                          Show this to restaurant for verification
-                        </p>
+                        <p className="token-hint">Show this to restaurant</p>
                       </div>
                     )}
 
@@ -482,9 +480,7 @@ export default function NGODashboard() {
                         onClick={() => handleClaim(food.id)}
                         disabled={claimingId === food.id}
                       >
-                        {claimingId === food.id
-                          ? "⏳ Claiming..."
-                          : "🤝 Claim This Food"}
+                        {claimingId === food.id ? "⏳ Claiming..." : "🤝 Claim This Food"}
                       </button>
                     ) : (
                       <div className="ngo-claimed-tag">⚫ Already Claimed</div>

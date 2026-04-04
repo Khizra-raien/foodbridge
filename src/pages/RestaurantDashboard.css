@@ -419,3 +419,56 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.6; }
 }
+
+/* ===== PHONE NUMBER FIELD ===== */
+.phone-group {
+  position: relative;
+}
+
+.phone-input-wrapper {
+  display: flex;
+  align-items: center;
+  border: 2px solid #e5e7eb;
+  border-radius: 10px;
+  overflow: hidden;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  background: #fff;
+}
+
+.phone-input-wrapper:focus-within {
+  border-color: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.15);
+}
+
+.phone-prefix {
+  padding: 0 12px;
+  background: #f0fdf4;
+  color: #16a34a;
+  font-weight: 700;
+  font-size: 14px;
+  border-right: 2px solid #e5e7eb;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  min-height: 44px;
+}
+
+.phone-input {
+  flex: 1;
+  border: none !important;
+  outline: none !important;
+  padding: 10px 14px;
+  font-size: 15px;
+  font-family: "Poppins", sans-serif;
+  background: transparent;
+  box-shadow: none !important;
+}
+
+.phone-hint {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  color: #6b7280;
+  font-style: italic;
+}
