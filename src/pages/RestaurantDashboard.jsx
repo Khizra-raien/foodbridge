@@ -1,33 +1,76 @@
 import { useState, useEffect } from "react";
-import { db } from "../firebase";
-import { collection, addDoc, getDocs, Timestamp } from "firebase/firestore";
-import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
+import { db, auth } from "../firebase";
+
+import {
+  collection,
+  addDoc,
+  getDocs,
+  Timestamp,
+} from "firebase/firestore";
+
+import {
+  MapContainer,
+  TileLayer,
+  Marker,
+  Popup,
+} from "react-leaflet";
+
 import L from "leaflet";
 import { useNavigate } from "react-router-dom";
+
 import "./RestaurantDashboard.css";
 
-// Fix marker icons
+// ======================================================
+// LEAFLET ICON FIX
+// ======================================================
+
 import markerIcon2x from "leaflet/dist/images/marker-icon-2x.png";
 import markerIcon from "leaflet/dist/images/marker-icon.png";
 import markerShadow from "leaflet/dist/images/marker-shadow.png";
 
 delete L.Icon.Default.prototype._getIconUrl;
+
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: markerIcon2x,
   iconUrl: markerIcon,
   shadowUrl: markerShadow,
 });
 
+// ======================================================
+// NAGPUR CENTER
+// ======================================================
+
 const NAGPUR_CENTER = [21.1458, 79.0882];
+
+// ======================================================
+// MAP ICON
+// ======================================================
 
 function createColoredIcon(color) {
   const svgIcon = `
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 36" width="25" height="41">
-      <path d="M12 0C5.4 0 0 5.4 0 12c0 9 12 24 12 24s12-15 12-24C24 5.4 18.6 0 12 0z"
-        fill="${color}" stroke="white" stroke-width="1.5"/>
-      <circle cx="12" cy="12" r="5" fill="white" opacity="0.9"/>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 24 36"
+      width="25"
+      height="41"
+    >
+      <path
+        d="M12 0C5.4 0 0 5.4 0 12c0 9 12 24 12 24s12-15 12-24C24 5.4 18.6 0 12 0z"
+        fill="${color}"
+        stroke="white"
+        stroke-width="1.5"
+      />
+
+      <circle
+        cx="12"
+        cy="12"
+        r="5"
+        fill="white"
+        opacity="0.9"
+      />
     </svg>
   `;
+
   return L.divIcon({
     html: svgIcon,
     className: "",
@@ -39,162 +82,582 @@ function createColoredIcon(color) {
 
 const availableIcon = createColoredIcon("#16a34a");
 
+// ======================================================
+// GET COORDINATES
+// ======================================================
+
 async function getCoordinates(address) {
   try {
     const query = encodeURIComponent(address + ", India");
+
     const response = await fetch(
       `https://nominatim.openstreetmap.org/search?q=${query}&format=json&limit=1`,
       {
         headers: {
           "Accept-Language": "en",
-          "User-Agent": "FoodBridge-App"
-        }
+        },
       }
     );
+
     const data = await response.json();
+
     if (data && data.length > 0) {
-      return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+      return [
+        parseFloat(data[0].lat),
+        parseFloat(data[0].lon),
+      ];
     }
+
     return null;
-  } catch (err) {
-    console.error("Geocoding error:", err);
+  } catch (error) {
+    console.error("Geocoding error:", error);
     return null;
   }
 }
 
+// ======================================================
+// EXPIRY HELPER
+// ======================================================
+
+function getExpiryDate(value) {
+  if (!value) {
+    return null;
+  }
+
+  try {
+    // Firebase Timestamp
+    if (typeof value.toDate === "function") {
+      return value.toDate();
+    }
+
+    // JavaScript Date
+    if (value instanceof Date) {
+      return value;
+    }
+
+    // String
+    const date = new Date(value);
+
+    if (isNaN(date.getTime())) {
+      return null;
+    }
+
+    return date;
+  } catch (error) {
+    console.error("Expiry conversion error:", error);
+    return null;
+  }
+}
+
+// ======================================================
+// CHECK EXPIRY
+// ======================================================
+
+function isFoodExpired(food) {
+  if (!food.expiresAt) {
+    return false;
+  }
+
+  const expiryDate = getExpiryDate(food.expiresAt);
+
+  if (!expiryDate) {
+    return false;
+  }
+
+  return expiryDate.getTime() <= Date.now();
+}
+
+// ======================================================
+// FORMAT EXPIRY
+// ======================================================
+
+function formatExpiryDate(expiresAt) {
+  if (!expiresAt) {
+    return "Not set";
+  }
+
+  const date = getExpiryDate(expiresAt);
+
+  if (!date) {
+    return "Invalid date";
+  }
+
+  return date.toLocaleString("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+
+// ======================================================
+// MAIN COMPONENT
+// ======================================================
+
 export default function RestaurantDashboard() {
   const navigate = useNavigate();
 
+  // ====================================================
+  // FORM
+  // ====================================================
+
   const [form, setForm] = useState({
     restaurantName: "",
-    phoneNumber: "",        // ✅ NEW
+    phoneNumber: "",
     foodItem: "",
     quantity: "",
     pickupHour: "",
     pickupMinute: "",
     pickupAmPm: "",
     location: "",
+    expiresAt: "",
   });
 
+  // ====================================================
+  // STATES
+  // ====================================================
+
   const [listings, setListings] = useState([]);
-  const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [success, setSuccess] = useState("");
 
+  // ====================================================
+  // FETCH LISTINGS
+  // ====================================================
+
   const fetchListings = async () => {
-    const snap = await getDocs(collection(db, "foodListings"));
-    setListings(snap.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
+    try {
+      console.log("🔥 Fetching food listings...");
+
+      const snapshot = await getDocs(
+        collection(db, "foodListings")
+      );
+
+      const data = snapshot.docs.map((document) => ({
+        id: document.id,
+        ...document.data(),
+      }));
+
+      console.log("🔥 Firebase listings:", data);
+
+      setListings(data);
+    } catch (error) {
+      console.error(
+        "❌ Error fetching listings:",
+        error
+      );
+    }
   };
+
+  // ====================================================
+  // INITIAL LOAD
+  // ====================================================
 
   useEffect(() => {
     fetchListings();
   }, []);
 
+  // ====================================================
+  // HANDLE INPUT
+  // ====================================================
+
   const handleChange = (e) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+
+    setForm((previous) => ({
+      ...previous,
+      [name]: value,
+    }));
   };
 
+  // ====================================================
+  // SUBMIT
+  // ====================================================
+
   const handleSubmit = async () => {
-    if (
-      !form.restaurantName ||
-      !form.phoneNumber ||                // ✅ NEW validation
-      !form.foodItem ||
-      !form.quantity ||
-      !form.pickupHour ||
-      !form.pickupMinute ||
-      !form.pickupAmPm ||
-      !form.location
-    ) {
-      alert("⚠️ Please fill all fields!");
+    console.log("=================================");
+    console.log("🔥 POST FOOD STARTED");
+    console.log("FORM DATA:", form);
+    console.log("AUTH USER:", auth.currentUser);
+    console.log("=================================");
+
+    // --------------------------------------------------
+    // REQUIRED FIELDS
+    // --------------------------------------------------
+
+    if (!form.restaurantName.trim()) {
+      alert("⚠️ Enter restaurant name");
       return;
     }
 
-    // ✅ Basic phone validation
-    const phoneRegex = /^[0-9]{10}$/;
-    if (!phoneRegex.test(form.phoneNumber)) {
-      alert("⚠️ Please enter a valid 10-digit phone number!");
+    if (!form.phoneNumber.trim()) {
+      alert("⚠️ Enter phone number");
       return;
     }
 
-    const pickupTime = `${form.pickupHour}:${form.pickupMinute} ${form.pickupAmPm}`;
+    if (!form.foodItem.trim()) {
+      alert("⚠️ Enter food item");
+      return;
+    }
+
+    if (!form.quantity.trim()) {
+      alert("⚠️ Enter quantity");
+      return;
+    }
+
+    if (!form.pickupHour) {
+      alert("⚠️ Select pickup hour");
+      return;
+    }
+
+    if (!form.pickupMinute) {
+      alert("⚠️ Select pickup minute");
+      return;
+    }
+
+    if (!form.pickupAmPm) {
+      alert("⚠️ Select AM/PM");
+      return;
+    }
+
+    if (!form.location.trim()) {
+      alert("⚠️ Enter restaurant location");
+      return;
+    }
+
+    // --------------------------------------------------
+    // PHONE
+    // --------------------------------------------------
+
+    if (!/^[0-9]{10}$/.test(form.phoneNumber.trim())) {
+      alert("⚠️ Enter a valid 10-digit phone number");
+      return;
+    }
+
+    console.log("✅ Basic validation passed");
+
+    // --------------------------------------------------
+    // PICKUP TIME
+    // --------------------------------------------------
+
+    const pickupTime =
+      `${form.pickupHour}:${form.pickupMinute} ${form.pickupAmPm}`;
+
+    console.log("🚗 Pickup time:", pickupTime);
+
+    // --------------------------------------------------
+    // EXPIRY
+    // --------------------------------------------------
+
+    let expiryTimestamp = null;
+
+    if (form.expiresAt) {
+      console.log(
+        "⏰ Raw expiry value:",
+        form.expiresAt
+      );
+
+      const expiryDate = new Date(form.expiresAt);
+
+      console.log(
+        "⏰ Converted expiry:",
+        expiryDate
+      );
+
+      if (!isNaN(expiryDate.getTime())) {
+        expiryTimestamp =
+          Timestamp.fromDate(expiryDate);
+
+        console.log(
+          "✅ Expiry converted to Firebase Timestamp"
+        );
+      } else {
+        console.log(
+          "⚠️ Invalid expiry entered. Saving without expiry."
+        );
+      }
+    } else {
+      console.log(
+        "ℹ️ No expiry selected. Saving without expiry."
+      );
+    }
+
+    // --------------------------------------------------
+    // START LOADING
+    // --------------------------------------------------
 
     setLoading(true);
-    setSuccess("📍 Getting location coordinates...");
+
+    setSuccess("📍 Getting location...");
 
     try {
-      const coords = await getCoordinates(form.location);
+      // ------------------------------------------------
+      // GET LOCATION
+      // ------------------------------------------------
 
-      await addDoc(collection(db, "foodListings"), {
-        restaurantName: form.restaurantName,
-        phoneNumber: form.phoneNumber,      // ✅ NEW
-        foodItem: form.foodItem,
-        quantity: form.quantity,
-        pickupTime: pickupTime,
-        location: form.location,
-        status: "available",
-        coordinates: coords || NAGPUR_CENTER,
-        postedAt: Timestamp.now(),
-      });
+      console.log("📍 Searching location...");
+
+      const coordinates =
+        await getCoordinates(form.location);
+
+      console.log(
+        "📍 Coordinates:",
+        coordinates
+      );
+
+      // ------------------------------------------------
+      // CREATE FIREBASE OBJECT
+      // ------------------------------------------------
+
+      const foodData = {
+        restaurantName:
+          form.restaurantName.trim(),
+
+        phoneNumber:
+          form.phoneNumber.trim(),
+
+        foodItem:
+          form.foodItem.trim(),
+
+        quantity:
+          form.quantity.trim(),
+
+        pickupTime:
+          pickupTime,
+
+        location:
+          form.location.trim(),
+
+        status:
+          "available",
+
+        coordinates:
+          coordinates || NAGPUR_CENTER,
+
+        postedAt:
+          Timestamp.now(),
+
+        restaurantId:
+          auth.currentUser
+            ? auth.currentUser.uid
+            : null,
+      };
+
+      // Only add expiresAt if valid
+      if (expiryTimestamp) {
+        foodData.expiresAt =
+          expiryTimestamp;
+      }
+
+      console.log(
+        "🔥 FINAL DATA GOING TO FIREBASE:",
+        foodData
+      );
+
+      setSuccess(
+        "🔥 Saving food listing..."
+      );
+
+      // ------------------------------------------------
+      // ADD FIREBASE DOCUMENT
+      // ------------------------------------------------
+
+      const documentReference =
+        await addDoc(
+          collection(db, "foodListings"),
+          foodData
+        );
+
+      console.log(
+        "================================="
+      );
+
+      console.log(
+        "🎉 FIREBASE SUCCESS!"
+      );
+
+      console.log(
+        "Document ID:",
+        documentReference.id
+      );
+
+      console.log(
+        "================================="
+      );
+
+      // ------------------------------------------------
+      // SUCCESS
+      // ------------------------------------------------
 
       setSubmitted(true);
-      setSuccess("");
-      setTimeout(() => setSubmitted(false), 3000);
+
+      setSuccess(
+        "✅ Food listing added successfully!"
+      );
+
+      alert(
+        "✅ Food posted successfully!"
+      );
+
+      // ------------------------------------------------
+      // RESET
+      // ------------------------------------------------
+
       setForm({
         restaurantName: "",
-        phoneNumber: "",                    // ✅ NEW reset
+        phoneNumber: "",
         foodItem: "",
         quantity: "",
         pickupHour: "",
         pickupMinute: "",
         pickupAmPm: "",
         location: "",
+        expiresAt: "",
       });
-      fetchListings();
-    } catch (err) {
-      alert("❌ Error posting food!");
+
+      // ------------------------------------------------
+      // REFRESH
+      // ------------------------------------------------
+
+      await fetchListings();
+
+      setTimeout(() => {
+        setSubmitted(false);
+        setSuccess("");
+      }, 3000);
+
+    } catch (error) {
+      console.error(
+        "================================="
+      );
+
+      console.error(
+        "❌ FIREBASE ERROR:",
+        error
+      );
+
+      console.error(
+        "❌ ERROR CODE:",
+        error.code
+      );
+
+      console.error(
+        "❌ ERROR MESSAGE:",
+        error.message
+      );
+
+      console.error(
+        "================================="
+      );
+
+      alert(
+        "❌ Food could not be added.\n\n" +
+        error.message
+      );
+
       setSuccess("");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
-  return (
-    <div className="restaurant-page">
+  // ====================================================
+  // RENDER
+  // ====================================================
 
-      {/* ===== NAVBAR ===== */}
+  return (
+    <div>
+
+      {/* =================================================
+          NAVBAR
+      ================================================= */}
+
       <nav className="rest-navbar">
-        <div className="rest-navbar-logo">🌱 FoodBridge</div>
-        <div className="rest-navbar-links">
-          <button onClick={() => navigate("/")}>Home</button>
-          <button onClick={() => navigate("/login")}>Login</button>
-          <button onClick={() => navigate("/ngo")}>NGO Portal</button>
+
+        <div className="rest-navbar-logo">
+          🌱 FoodBridge
         </div>
+
+        <div className="rest-navbar-links">
+
+          <button
+            onClick={() => navigate("/")}
+          >
+            Home
+          </button>
+
+          <button
+            onClick={() => navigate("/login")}
+          >
+            Login
+          </button>
+
+          <button
+            onClick={() => navigate("/ngo")}
+          >
+            NGO Portal
+          </button>
+
+        </div>
+
       </nav>
 
-      {/* ===== HERO ===== */}
+      {/* =================================================
+          HERO
+      ================================================= */}
+
       <div className="rest-hero">
-        <h1>🍽️ Restaurant <span>Dashboard</span></h1>
-        <p>Post your surplus food and help feed those in need across Nagpur</p>
+
+        <h1>
+          🍽️ Restaurant{" "}
+          <span>Dashboard</span>
+        </h1>
+
+        <p>
+          Post your surplus food and help
+          feed those in need across Nagpur
+        </p>
+
       </div>
 
-      {/* ===== FORM + MAP ===== */}
+      {/* =================================================
+          FORM + MAP
+      ================================================= */}
+
       <div className="rest-content">
 
-        {/* FORM */}
+        {/* =================================================
+            FORM
+        ================================================= */}
+
         <div className="form-card">
-          <h2>📤 Post Surplus Food</h2>
+
+          <h2>
+            📤 Post Surplus Food
+          </h2>
+
+          {/* SUCCESS */}
 
           {submitted && (
             <div className="success-banner">
-              ✅ Food posted successfully! NGOs can now see it.
+              ✅ Food posted successfully!
+              NGOs can now see it.
             </div>
           )}
 
           {success && (
-            <div className="geocoding-status">{success}</div>
+            <div className="geocoding-status">
+              {success}
+            </div>
           )}
 
+          {/* RESTAURANT */}
+
           <div className="form-group">
-            <label>🏠 Restaurant Name</label>
+
+            <label>
+              🏠 Restaurant Name
+            </label>
+
             <input
               type="text"
               name="restaurantName"
@@ -202,219 +665,523 @@ export default function RestaurantDashboard() {
               onChange={handleChange}
               placeholder="e.g. Hotel Ashoka"
             />
+
           </div>
 
-          {/* ✅ NEW: Phone Number Field */}
+          {/* PHONE */}
+
           <div className="form-group phone-group">
-            <label>📞 Contact Phone Number</label>
+
+            <label>
+              📞 Contact Phone Number
+            </label>
+
             <div className="phone-input-wrapper">
-              <span className="phone-prefix">+91</span>
+
+              <span className="phone-prefix">
+                +91
+              </span>
+
               <input
                 type="tel"
                 name="phoneNumber"
                 value={form.phoneNumber}
                 onChange={handleChange}
-                placeholder="e.g. 9876543210"
+                placeholder="9876543210"
                 maxLength={10}
                 className="phone-input"
               />
+
             </div>
-            <small className="phone-hint">
-              📲 NGOs will use this number to coordinate pickup
-            </small>
+
           </div>
 
+          {/* FOOD */}
+
           <div className="form-group">
-            <label>🍱 Food Item</label>
+
+            <label>
+              🍱 Food Item
+            </label>
+
             <input
               type="text"
               name="foodItem"
               value={form.foodItem}
               onChange={handleChange}
-              placeholder="e.g. Rice & Dal, Chapati, Biryani"
+              placeholder="Rice & Dal"
             />
+
           </div>
 
+          {/* QUANTITY */}
+
           <div className="form-group">
-            <label>📦 Quantity</label>
+
+            <label>
+              📦 Quantity
+            </label>
+
             <input
               type="text"
               name="quantity"
               value={form.quantity}
               onChange={handleChange}
-              placeholder="e.g. 20 plates, 5 kg"
+              placeholder="20 plates"
             />
+
           </div>
 
+          {/* PICKUP */}
+
           <div className="form-group">
-            <label>⏰ Pickup Time</label>
+
+            <label>
+              🚗 Pickup Time
+            </label>
+
             <div className="time-row">
-              <select name="pickupHour" value={form.pickupHour} onChange={handleChange}>
-                <option value="">Hour</option>
-                {[...Array(12)].map((_, i) => (
-                  <option key={i+1} value={String(i+1).padStart(2,"0")}>
-                    {String(i+1).padStart(2,"0")}
-                  </option>
-                ))}
+
+              <select
+                name="pickupHour"
+                value={form.pickupHour}
+                onChange={handleChange}
+              >
+
+                <option value="">
+                  Hour
+                </option>
+
+                {Array.from(
+                  { length: 12 },
+                  (_, index) => {
+                    const hour =
+                      String(index + 1)
+                        .padStart(2, "0");
+
+                    return (
+                      <option
+                        key={hour}
+                        value={hour}
+                      >
+                        {hour}
+                      </option>
+                    );
+                  }
+                )}
+
               </select>
 
-              <select name="pickupMinute" value={form.pickupMinute} onChange={handleChange}>
-                <option value="">Min</option>
-                {["00","15","30","45"].map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
+              <select
+                name="pickupMinute"
+                value={form.pickupMinute}
+                onChange={handleChange}
+              >
+
+                <option value="">
+                  Min
+                </option>
+
+                <option value="00">
+                  00
+                </option>
+
+                <option value="15">
+                  15
+                </option>
+
+                <option value="30">
+                  30
+                </option>
+
+                <option value="45">
+                  45
+                </option>
+
               </select>
 
-              <select name="pickupAmPm" value={form.pickupAmPm} onChange={handleChange}>
-                <option value="">AM/PM</option>
-                <option value="AM">AM</option>
-                <option value="PM">PM</option>
+              <select
+                name="pickupAmPm"
+                value={form.pickupAmPm}
+                onChange={handleChange}
+              >
+
+                <option value="">
+                  AM/PM
+                </option>
+
+                <option value="AM">
+                  AM
+                </option>
+
+                <option value="PM">
+                  PM
+                </option>
+
               </select>
+
             </div>
+
           </div>
 
+          {/* =================================================
+              EXPIRY
+          ================================================= */}
+
           <div className="form-group">
-            <label>📍 Restaurant Location</label>
+
+            <label>
+              ⏰ Food Available Until
+            </label>
+
+            <input
+              type="datetime-local"
+              name="expiresAt"
+              value={form.expiresAt}
+              onChange={handleChange}
+            />
+
+            <small className="location-hint">
+              Optional. If selected, choose a
+              future date and time.
+            </small>
+
+          </div>
+
+          {/* LOCATION */}
+
+          <div className="form-group">
+
+            <label>
+              📍 Restaurant Location
+            </label>
+
             <input
               type="text"
               name="location"
               value={form.location}
               onChange={handleChange}
-              placeholder="e.g. Jafar Nagar, Nagpur"
+              placeholder="Jafar Nagar, Nagpur"
             />
-            <small className="location-hint">
-              📌 Enter area + city for accurate map location
-            </small>
+
           </div>
 
-          {form.location && form.location.length > 5 && (
+          {/* LOCATION PREVIEW */}
+
+          {form.location.length > 5 && (
             <div className="location-preview">
+
               <p className="location-preview-text">
-                🔍 Will search: <strong>{form.location}, India</strong>
+
+                🔍 Will search:{" "}
+
+                <strong>
+                  {form.location}, India
+                </strong>
+
               </p>
+
             </div>
           )}
 
+          {/* =================================================
+              SUBMIT BUTTON
+          ================================================= */}
+
           <button
+            type="button"
             className="submit-btn"
-            onClick={handleSubmit}
             disabled={loading}
+            onClick={handleSubmit}
           >
-            {loading ? "📍 Getting location & posting..." : "📤 Post Food Listing"}
+
+            {loading
+              ? "⏳ Posting..."
+              : "📤 Post Food Listing"}
+
           </button>
+
         </div>
 
-        {/* MAP */}
+        {/* =================================================
+            MAP
+        ================================================= */}
+
         <div className="map-card">
+
           <div className="map-header">
-            <h3>🗺️ Live Food Map</h3>
-            <span className="map-badge">🔴 LIVE</span>
+
+            <h3>
+              🗺️ Live Food Map
+            </h3>
+
+            <span className="map-badge">
+              🔴 LIVE
+            </span>
+
           </div>
+
           <MapContainer
             center={NAGPUR_CENTER}
             zoom={13}
-            style={{ height: "480px", width: "100%" }}
+            style={{
+              height: "480px",
+              width: "100%",
+            }}
           >
+
             <TileLayer
-              attribution='&copy; OpenStreetMap'
+              attribution="&copy; OpenStreetMap"
               url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
             />
+
             {listings
-              .filter((f) => f.status === "available")
+              .filter(
+                (food) =>
+                  food.status === "available" &&
+                  !isFoodExpired(food)
+              )
               .map((food) => (
+
                 <Marker
                   key={food.id}
                   position={
-                    Array.isArray(food.coordinates)
+                    Array.isArray(
+                      food.coordinates
+                    )
                       ? food.coordinates
                       : NAGPUR_CENTER
                   }
                   icon={availableIcon}
                 >
+
                   <Popup>
-                    <div style={{ minWidth: "180px", fontFamily: "Poppins, sans-serif" }}>
-                      <h4 style={{ color: "#16a34a", fontWeight: 800 }}>
+
+                    <div
+                      style={{
+                        minWidth: "180px",
+                      }}
+                    >
+
+                      <h4>
                         🍽️ {food.foodItem}
                       </h4>
-                      <p>🏠 {food.restaurantName}</p>
-                      <p>📞 {food.phoneNumber}</p>     {/* ✅ NEW in popup */}
-                      <p>📦 {food.quantity}</p>
-                      <p>📍 {food.location}</p>
-                      <p>⏰ {food.pickupTime}</p>
-                      <span style={{
-                        background: "#dcfce7", color: "#16a34a",
-                        padding: "3px 10px", borderRadius: "20px",
-                        fontSize: "12px", fontWeight: 700,
-                      }}>
-                        ✅ Available
-                      </span>
+
+                      <p>
+                        🏠 {food.restaurantName}
+                      </p>
+
+                      <p>
+                        📞 {food.phoneNumber}
+                      </p>
+
+                      <p>
+                        📦 {food.quantity}
+                      </p>
+
+                      <p>
+                        📍 {food.location}
+                      </p>
+
+                      <p>
+                        🚗 {food.pickupTime}
+                      </p>
+
+                      <p>
+                        ⏰ Available until:
+                        <br />
+                        {formatExpiryDate(
+                          food.expiresAt
+                        )}
+                      </p>
+
                     </div>
+
                   </Popup>
+
                 </Marker>
+
               ))}
+
           </MapContainer>
+
         </div>
+
       </div>
 
-      {/* ===== TABLE ===== */}
+      {/* =================================================
+          LISTINGS
+      ================================================= */}
+
       <div className="listings-section">
+
         <div className="listings-card">
-          <h3>📋 Your Recent Listings</h3>
+
+          <h3>
+            📋 Your Recent Listings
+          </h3>
+
           {listings.length === 0 ? (
+
             <div className="empty-state">
-              😕 No listings yet. Post your first food listing above!
+              😕 No listings yet.
             </div>
+
           ) : (
+
             <table className="listings-table">
+
               <thead>
+
                 <tr>
-                  <th>Food Item</th>
-                  <th>Restaurant</th>
-                  <th>Phone</th>               {/* ✅ NEW column */}
-                  <th>Quantity</th>
-                  <th>Location</th>
-                  <th>Pickup</th>
-                  <th>Token ID</th>
-                  <th>Status</th>
+
+                  <th>
+                    Food Item
+                  </th>
+
+                  <th>
+                    Restaurant
+                  </th>
+
+                  <th>
+                    Phone
+                  </th>
+
+                  <th>
+                    Quantity
+                  </th>
+
+                  <th>
+                    Location
+                  </th>
+
+                  <th>
+                    Pickup
+                  </th>
+
+                  <th>
+                    Available Until
+                  </th>
+
+                  <th>
+                    Status
+                  </th>
+
                 </tr>
+
               </thead>
+
               <tbody>
-                {listings.map((food) => (
-                  <tr key={food.id}>
-                    <td><strong>{food.foodItem}</strong></td>
-                    <td>{food.restaurantName}</td>
-                    <td>{food.phoneNumber ? `+91 ${food.phoneNumber}` : <span style={{ color: "#9ca3af" }}>—</span>}</td>   {/* ✅ NEW */}
-                    <td>{food.quantity}</td>
-                    <td>{food.location}</td>
-                    <td>{food.pickupTime}</td>
-                    <td>
-                      {food.tokenId ? (
-                        <span className="token-cell">{food.tokenId}</span>
-                      ) : (
-                        <span style={{ color: "#9ca3af" }}>—</span>
-                      )}
-                    </td>
-                    <td>
-                      <span className={
-                        food.status === "available"
-                          ? "badge-available"
-                          : "badge-claimed"
-                      }>
-                        {food.status === "available" ? "✅ Available" : "❌ Claimed"}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+
+                {listings.map((food) => {
+
+                  const expired =
+                    isFoodExpired(food);
+
+                  return (
+
+                    <tr key={food.id}>
+
+                      <td>
+                        <strong>
+                          {food.foodItem}
+                        </strong>
+                      </td>
+
+                      <td>
+                        {food.restaurantName}
+                      </td>
+
+                      <td>
+                        +91 {food.phoneNumber}
+                      </td>
+
+                      <td>
+                        {food.quantity}
+                      </td>
+
+                      <td>
+                        {food.location}
+                      </td>
+
+                      <td>
+                        {food.pickupTime}
+                      </td>
+
+                      <td>
+
+                        {food.expiresAt
+                          ? formatExpiryDate(
+                              food.expiresAt
+                            )
+                          : "No expiry"}
+
+                      </td>
+
+                      <td>
+
+                        {expired ? (
+
+                          <span
+                            style={{
+                              color: "#dc2626",
+                              fontWeight: 700,
+                            }}
+                          >
+                            ⏰ Expired
+                          </span>
+
+                        ) : food.status ===
+                          "available" ? (
+
+                          <span
+                            style={{
+                              color: "#16a34a",
+                              fontWeight: 700,
+                            }}
+                          >
+                            ✅ Available
+                          </span>
+
+                        ) : (
+
+                          <span>
+                            ❌ Claimed
+                          </span>
+
+                        )}
+
+                      </td>
+
+                    </tr>
+
+                  );
+
+                })}
+
               </tbody>
+
             </table>
+
           )}
+
         </div>
+
       </div>
 
-      {/* ===== FOOTER ===== */}
+      {/* FOOTER */}
+
       <footer className="rest-footer">
-        <p>🌱 FoodBridge</p>
-        <p>From leftovers to lives — Made with ❤️ in Nagpur</p>
+
+        <p>
+          🌱 FoodBridge
+        </p>
+
+        <p>
+          From leftovers to lives —
+          Made with ❤️ in Nagpur
+        </p>
+
       </footer>
 
     </div>
